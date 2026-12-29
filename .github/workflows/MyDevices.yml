@@ -1,0 +1,111 @@
+# SPDX-License-Identifier: MIT
+# Copyright (C) 2026 VIKINGYFY
+
+#CI项目
+name: MyDevices
+
+#CI计划
+on:
+  #自动编译：每月1日的早上6点（已停用，当前仅手动触发；要启用就取消下面两行的注释）
+  schedule:
+     - cron: 0 6 1 * *
+  #手动编译
+  workflow_dispatch:
+    inputs:
+      PACKAGE:
+        description: '手动调整插件包，多个请用\n符号隔开。'
+        required: false
+        type: string
+      TEST:
+        description: '仅输出配置文件，不编译固件。'
+        default: false
+        required: false
+        type: boolean
+
+env:
+  GITHUB_TOKEN: ${{secrets.GITHUB_TOKEN}}
+
+#CI权限
+permissions: write-all
+
+#CI任务
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      # 只清理 90 天前的 Workflow 运行记录，90 天内的保留
+      - name: Delete Workflow runs older than 90 days
+        uses: ophub/delete-releases-workflows@main
+        with:
+          gh_token: ${{secrets.GITHUB_TOKEN}}
+          delete_releases: false
+          delete_tags: false
+          delete_workflows: true
+          workflows_keep_day: 90
+
+      # 该 Action 只支持按"最新 N 个"保留 Release，不支持按天数；
+      # 这里用 gh API 自己判断发布时间，删除 90 天前的 Release 及其 Tag
+      - name: Delete Releases and Tags older than 90 days
+        env:
+          GH_TOKEN: ${{secrets.GITHUB_TOKEN}}
+          GH_REPO: ${{github.repository}}
+          KEEP_DAYS: 90
+        run: |
+          set -euo pipefail
+          CUTOFF=$(date -u -d "${KEEP_DAYS} days ago" +%Y-%m-%dT%H:%M:%SZ)
+          echo "Cutoff: releases published before $CUTOFF will be deleted"
+          gh api --paginate "repos/${GH_REPO}/releases?per_page=100" \
+            --jq '.[] | [(.id|tostring), .tag_name, (.published_at // .created_at)] | @tsv' |
+          while IFS=$'\t' read -r REL_ID TAG PUBLISHED; do
+            [ -n "$REL_ID" ] || continue
+            if [[ ! "$PUBLISHED" < "$CUTOFF" ]]; then
+              echo "keep:   $TAG ($PUBLISHED)"
+              continue
+            fi
+            echo "delete: $TAG ($PUBLISHED)"
+            gh api -X DELETE "repos/${GH_REPO}/releases/${REL_ID}" \
+              || echo "warning: failed to delete release $TAG"
+            TAG_ENC=$(jq -rn --arg t "tags/${TAG}" '$t | @uri')
+            gh api -X DELETE "repos/${GH_REPO}/git/refs/${TAG_ENC}" \
+              || echo "warning: tag not found or failed to delete: $TAG"
+          done
+
+  config:
+    needs: cleanup
+    name: ${{matrix.CONFIG}}
+    strategy:
+      fail-fast: false
+      #max-parallel: 4
+      matrix:
+        CONFIG: [MT7981, MT7986]
+        REPO_INFO:
+          - {SOURCE: "Yuzhii0718/immortalwrt-mt798x-6.6-padavanonly", BRANCH: "openwrt-24.10-6.6"}
+          - {SOURCE: "chasey-dev/immortalwrt-mt798x-rebase", BRANCH: "25.12"}
+
+    #调用公用编译核心WRT-CORE.yml
+    uses: ./.github/workflows/WRT-CORE.yml
+    with:
+      #编译配置
+      WRT_CONFIG: ${{matrix.CONFIG}}
+      #默认主题
+      WRT_THEME: argon
+      #默认主机名
+      WRT_NAME: CloseWRT
+      #默认WIFI名称
+      WRT_SSID: CloseWRT
+      #默认WIFI密码
+      WRT_WORD: password
+      #默认地址
+      WRT_IP: 192.168.1.1
+      #默认密码，仅作提示，修改无用
+      WRT_PW: 无
+      #源码链接
+      WRT_REPO: https://github.com/${{matrix.REPO_INFO.SOURCE}}.git
+      #源码分支
+      WRT_BRANCH: ${{matrix.REPO_INFO.BRANCH}}
+      #源码名称
+      WRT_SOURCE: ${{matrix.REPO_INFO.SOURCE}}
+      #插件调整
+      WRT_PACKAGE: ${{inputs.PACKAGE}}
+      #仅输出配置文件
+      WRT_TEST: ${{inputs.TEST || false}}
