@@ -1,0 +1,24 @@
+name: Sync-Upstream
+on:
+  schedule:
+    - cron: '0 1 * * 1'   # 每周一早上1时
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.SYNC_TOKEN }}
+          fetch-depth: 0
+      - name: Fetch upstream and merge
+        run: |
+          set -e
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/VIKINGYFY/CloseWRT-CI.git
+          git fetch upstream main
+          git merge --no-edit upstream/main
+          git push origin main
