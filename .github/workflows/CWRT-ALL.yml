@@ -7,8 +7,8 @@ name: CWRT-ALL
 #CI计划
 on:
   #自动编译：每月1日的早上6点
-  schedule:
-    - cron: 0 6 1 * *
+  #schedule:
+  # - cron: 0 6 1 * *
   #手动编译
   workflow_dispatch:
     inputs:
